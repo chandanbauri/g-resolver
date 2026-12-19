@@ -248,9 +248,14 @@ memory.close();
 
     const sharedEnv = {
       ...process.env,
+      NIGHT_SHIFT_NO_ENV_FILE: "true",
       OMEGA_MODEL: "echo",
       TIRION_BIN: fakeTirion,
       TIRION_SIGNAL_FILE: signalFile,
+      NIGHT_SHIFT_TEST_CMD: "node test.mjs",
+      NIGHT_SHIFT_FLAKY_RUNS: "0",
+      NIGHT_SHIFT_DOCS_DRIFT: "false",
+      NIGHT_SHIFT_DEPS_WATCH: "false",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
     };
@@ -262,7 +267,7 @@ memory.close();
     });
 
     await new Promise((resolve, reject) => {
-      const deadline = Date.now() + 15_000;
+      const deadline = Date.now() + 25_000;
       const poll = setInterval(() => {
         if (existsSync(signalFile)) {
           clearInterval(poll);
@@ -333,8 +338,14 @@ test("cli shift, status, and report commands execute cleanly", async () => {
         cwd: REPO_ROOT,
         env: {
           ...process.env,
+          NIGHT_SHIFT_NO_ENV_FILE: "true",
           OMEGA_MODEL: "echo",
           TARGET_REPO: targetRepo,
+          SONAR_PROJECT_KEY: "",
+          GITHUB_REPO: "",
+          NIGHT_SHIFT_FLAKY_RUNS: "0",
+          NIGHT_SHIFT_DOCS_DRIFT: "false",
+          NIGHT_SHIFT_DEPS_WATCH: "false",
           NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
           NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
         },

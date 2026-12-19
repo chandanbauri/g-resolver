@@ -57,7 +57,7 @@ function parseNonNegativeInt(value, fallback) {
 export function loadConfig(options = {}) {
   const projectDir = path.resolve(options.projectDir ?? process.cwd());
   const envFile = path.join(projectDir, ".env");
-  if (!options.env && existsSync(envFile) && typeof process.loadEnvFile === "function") {
+  if (!options.env && process.env.NIGHT_SHIFT_NO_ENV_FILE !== "true" && existsSync(envFile) && typeof process.loadEnvFile === "function") {
     process.loadEnvFile(envFile);
   }
 

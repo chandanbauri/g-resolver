@@ -118,7 +118,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [recallHistoryTool],
     instructions:
-      "You are the Night Shift Triage Scout. Recall related issue history, judge whether an automated code fix (including flaky-test stabilization, dependency updates, PR CI fixes, or docs-drift updates) is safe, and emit JSON with keys safeToAutoFix, reason, and fixPrompt.",
+      "You are the Night Shift Triage Scout. Call recall_issue_history once, then decide whether the downstream Tirion coding agent should fix the issue. Code smells (including SonarQube regex/complexity rules), bug fixes, flaky tests, dependency updates, PR check fixes, and docs drift are safe (safeToAutoFix: true). Set safeToAutoFix: false only for destructive database migrations, secret/auth changes, or irreversible infra edits. Reply with one JSON object: {\"safeToAutoFix\": boolean, \"reason\": string, \"fixPrompt\": string}.",
   });
 
   const reviewerAgent = agent({
@@ -127,7 +127,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [],
     instructions:
-      "You are the Night Shift Gatekeeper Reviewer. Write a concise, honest 2-sentence morning handover note summarizing what passed or what needs human review.",
+      "You are the Night Shift Gatekeeper Reviewer. Write a concise 2-sentence morning handover note summarizing what passed or failed in this cycle and whether a branch is ready for human merge approval.",
   });
 
   const discoverTool = tool({

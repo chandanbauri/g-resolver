@@ -702,7 +702,7 @@ test("buildTirionInvocation configures Ollama defaults and strips unsafe http OP
     },
   });
   const { args, env } = buildTirionInvocation(cfg, "Fix bug");
-  assert.deepEqual(args, ["--in-process", "--access", "workspace", "--prompt", "Fix bug"]);
+  assert.deepEqual(args, ["--in-process", "--mode", "build", "--access", "workspace", "--prompt", "Fix bug"]);
   assert.equal(env.TIRION_BUILD_PROVIDER_PROFILE, "ollama");
   assert.equal(env.TIRION_BUILD_BASE_MODEL, "qwen2.5:7b");
   assert.equal(env.OPENAI_BASE_URL, undefined);

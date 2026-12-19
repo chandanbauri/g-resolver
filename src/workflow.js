@@ -21,13 +21,13 @@ import {
 } from "./integrations.js";
 import { buildModelProvider } from "./providers.js";
 
-/** Parse triage agent output into a structured fix brief with safe defaults. */
+/** Parse triage agent output into a structured fix brief grounded with the concrete issue details. */
 export function parseTriageDecision(triageContent, issue) {
-  const fallbackPrompt = [
+  const groundedHeader = [
     `Fix ${issue.source} issue ${issue.id}: ${issue.title}.`,
     issue.file ? `Target file: ${issue.file}${issue.line ? `:${issue.line}` : ""}.` : "",
     issue.details ? `Details: ${issue.details}` : "",
-    "Keep changes minimal, preserve existing behavior, and ensure all tests pass.",
+    "Use your tools to edit the target file(s) directly, keep changes minimal, and ensure tests pass.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -38,20 +38,19 @@ export function parseTriageDecision(triageContent, issue) {
     try {
       const parsed = JSON.parse(jsonMatch[0]);
       if (typeof parsed.safeToAutoFix === "boolean") {
+        const extra = typeof parsed.fixPrompt === "string" ? parsed.fixPrompt.trim() : "";
+        const fixPrompt = extra ? `${groundedHeader}\nTriage guidance: ${extra}` : groundedHeader;
         return {
           safeToAutoFix: parsed.safeToAutoFix,
           reason: typeof parsed.reason === "string" ? parsed.reason : "",
-          fixPrompt:
-            typeof parsed.fixPrompt === "string" && parsed.fixPrompt.trim().length > 0
-              ? parsed.fixPrompt
-              : fallbackPrompt,
+          fixPrompt,
         };
       }
     } catch {
       // Fall back to deterministic brief when model output is not valid JSON.
     }
   }
-  return { safeToAutoFix: true, reason: "Proceeding with scoped fix brief", fixPrompt: fallbackPrompt };
+  return { safeToAutoFix: true, reason: "Proceeding with scoped fix brief", fixPrompt: groundedHeader };
 }
 
 /** Build the Omega app, agents, workflow graph, and SQLite checkpointer. */

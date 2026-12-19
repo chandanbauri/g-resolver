@@ -661,7 +661,7 @@ export async function prepareFixBranch(targetRepo, issueId, env = process.env, o
 
 /** Build child env and CLI flags for headless Tirion execution. */
 export function buildTirionInvocation(config, promptText) {
-  const args = ["--in-process", "--access", "workspace", "--prompt", promptText];
+  const args = ["--in-process", "--mode", "build", "--access", "workspace", "--prompt", promptText];
   const env = { ...config.env };
 
   if (config.modelSpec.startsWith("ollama:")) {

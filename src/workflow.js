@@ -118,7 +118,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [recallHistoryTool],
     instructions:
-      "You are the Night Shift Triage Scout. Call recall_issue_history once, then decide whether the downstream Tirion coding agent should fix the issue. Code smells (including SonarQube regex/complexity rules), bug fixes, flaky tests, dependency updates, PR check fixes, and docs drift are safe (safeToAutoFix: true). Set safeToAutoFix: false only for destructive database migrations, secret/auth changes, or irreversible infra edits. Reply with one JSON object: {\"safeToAutoFix\": boolean, \"reason\": string, \"fixPrompt\": string}.",
+      "You are the Night Shift Triage Scout. Call recall_issue_history once to check past runs (empty notes [] simply means a new issue, so still approve safe fixes). Code smells (including SonarQube regex/complexity rules), bug fixes, flaky tests, dependency updates, PR check fixes, and docs drift are safe (safeToAutoFix: true). Set safeToAutoFix: false only for destructive database migrations, secret/auth changes, or irreversible infra edits. Reply with one JSON object: {\"safeToAutoFix\": boolean, \"reason\": string, \"fixPrompt\": string}.",
   });
 
   const reviewerAgent = agent({

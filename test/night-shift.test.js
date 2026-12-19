@@ -726,5 +726,6 @@ test("buildTirionInvocation configures Ollama defaults and strips unsafe http OP
   ]);
   assert.equal(env.TIRION_BUILD_PROVIDER_PROFILE, "ollama");
   assert.equal(env.TIRION_BUILD_BASE_MODEL, "qwen2.5:7b");
+  assert.equal(env.OLLAMA_NUM_CTX, "32768");
   assert.equal(env.OPENAI_BASE_URL, undefined);
 });

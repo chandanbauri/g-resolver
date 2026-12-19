@@ -678,6 +678,7 @@ export function buildTirionInvocation(config, promptText) {
   if (config.modelSpec.startsWith("ollama:")) {
     env.TIRION_BUILD_PROVIDER_PROFILE = env.TIRION_BUILD_PROVIDER_PROFILE || "ollama";
     env.TIRION_BUILD_BASE_MODEL = env.TIRION_BUILD_BASE_MODEL || config.modelSpec.slice("ollama:".length);
+    env.OLLAMA_NUM_CTX = env.OLLAMA_NUM_CTX || "32768";
     if (env.OPENAI_BASE_URL?.startsWith("http://")) {
       delete env.OPENAI_BASE_URL;
       delete env.OPENAI_API_KEY;

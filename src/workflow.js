@@ -21,6 +21,47 @@ import {
 } from "./integrations.js";
 import { buildModelProvider } from "./providers.js";
 
+function extractLastJsonObject(text) {
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  let lastValid = null;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"' && depth > 0) {
+      inString = true;
+    } else if (ch === "{") {
+      if (depth === 0) {
+        start = i;
+      }
+      depth += 1;
+    } else if (ch === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && start !== -1) {
+        try {
+          lastValid = JSON.parse(text.slice(start, i + 1));
+        } catch {
+          // Continue scanning for a valid JSON object block.
+        }
+        start = -1;
+      }
+    }
+  }
+  return lastValid;
+}
+
 /** Parse triage agent output into a structured fix brief grounded with the concrete issue details. */
 export function parseTriageDecision(triageContent, issue) {
   const groundedHeader = [
@@ -33,22 +74,15 @@ export function parseTriageDecision(triageContent, issue) {
     .join("\n");
 
   const text = typeof triageContent === "string" ? triageContent : JSON.stringify(triageContent ?? "");
-  const jsonMatch = /\{[\s\S]*\}/.exec(text);
-  if (jsonMatch) {
-    try {
-      const parsed = JSON.parse(jsonMatch[0]);
-      if (typeof parsed.safeToAutoFix === "boolean") {
-        const extra = typeof parsed.fixPrompt === "string" ? parsed.fixPrompt.trim() : "";
-        const fixPrompt = extra ? `${groundedHeader}\nTriage guidance: ${extra}` : groundedHeader;
-        return {
-          safeToAutoFix: parsed.safeToAutoFix,
-          reason: typeof parsed.reason === "string" ? parsed.reason : "",
-          fixPrompt,
-        };
-      }
-    } catch {
-      // Fall back to deterministic brief when model output is not valid JSON.
-    }
+  const parsed = extractLastJsonObject(text);
+  if (parsed && typeof parsed.safeToAutoFix === "boolean") {
+    const extra = typeof parsed.fixPrompt === "string" ? parsed.fixPrompt.trim() : "";
+    const fixPrompt = extra ? `${groundedHeader}\nTriage guidance: ${extra}` : groundedHeader;
+    return {
+      safeToAutoFix: parsed.safeToAutoFix,
+      reason: typeof parsed.reason === "string" ? parsed.reason : "",
+      fixPrompt,
+    };
   }
   return { safeToAutoFix: true, reason: "Proceeding with scoped fix brief", fixPrompt: groundedHeader };
 }

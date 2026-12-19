@@ -1,0 +1,22 @@
+{
+  "name": "g-resolver-night-shift",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Crash-safe Night Shift crew built on Future AGI Omega and Sonar Tirion that triages and resolves SonarQube and GitHub issues overnight.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "shift": "node src/cli.js shift",
+    "report": "node src/cli.js report",
+    "status": "node src/cli.js status",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "^1.5.0",
+    "@future-agi/omega-memory": "^1.5.0",
+    "@future-agi/omega-sdk": "^1.5.0"
+  }
+}

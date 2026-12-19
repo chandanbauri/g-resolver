@@ -1,7 +1,11 @@
 #!/usr/bin/env node
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.js";
 import { createShiftLogger } from "./logger.js";
 import { generateMorningReport } from "./report.js";
+
+const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function parseArgs(argv) {
   const [subcommand = "once", ...rest] = argv;
@@ -61,6 +65,7 @@ async function runCli(argv) {
 
   const args = parseArgs(argv);
   const config = loadConfig({
+    projectDir: PACKAGE_ROOT,
     hours: args.hours,
     intervalMs: args.intervalMs,
     maxCycles: args.maxCycles,

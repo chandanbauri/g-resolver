@@ -282,14 +282,14 @@ export function scanLocalIssues(targetRepo) {
   for (const relPath of collectSourceFiles(srcRoot, targetRepo)) {
     const lines = readFileSync(path.join(targetRepo, relPath), "utf8").split("\n");
     for (let i = 0; i < lines.length; i += 1) {
-      const match = /\b(TODO|FIXME)\b[:\s]*(.+)$/i.exec(lines[i]);
+      const match = /\/\/\s*(TODO|FIXME):\s*(\S.*)$/.exec(lines[i]);
       if (match) {
         const lineNo = i + 1;
         found.push({
           id: `local-${relPath.replaceAll(/[^a-zA-Z0-9]+/g, "-")}-${lineNo}`,
           source: "local-scan",
-          title: `${match[1].toUpperCase()}: ${match[2].trim()}`,
-          severity: match[1].toUpperCase() === "FIXME" ? "MAJOR" : "MINOR",
+          title: `${match[1]}: ${match[2].trim()}`,
+          severity: match[1] === "FIXME" ? "MAJOR" : "MINOR",
           type: "CODE_SMELL",
           rule: "local-comment",
           file: relPath,

@@ -68,7 +68,7 @@ export function parseTriageDecision(triageContent, issue) {
     `Fix ${issue.source} issue ${issue.id}: ${issue.title}.`,
     issue.file ? `Target file: ${issue.file}${issue.line ? `:${issue.line}` : ""}.` : "",
     issue.details ? `Details: ${issue.details}` : "",
-    "Use your tools to edit the target file(s) directly, keep changes minimal, and ensure tests pass.",
+    "Use your tools to edit only the target file(s) minimally, then reply briefly without running test suites (the verification gate runs tests after you exit).",
   ]
     .filter(Boolean)
     .join("\n");

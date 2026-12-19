@@ -96,6 +96,13 @@ export function loadConfig(options = {}) {
     docsDrift: {
       enabled: (options.docsDrift ?? env.NIGHT_SHIFT_DOCS_DRIFT) !== "false",
     },
+    depsWatch: {
+      enabled: (options.depsWatch ?? env.NIGHT_SHIFT_DEPS_WATCH) !== "false",
+    },
+    prBabysitter: {
+      enabled: (options.prBabysitter ?? env.NIGHT_SHIFT_PR_BABYSITTER) !== "false",
+      pushFixes: (options.pushPrFixes ?? env.NIGHT_SHIFT_PUSH_PR_FIXES) === "true",
+    },
     shift: {
       hours: parsePositiveNumber(options.hours ?? env.NIGHT_SHIFT_HOURS, 6),
       intervalMs: parsePositiveNumber(options.intervalMs ?? env.NIGHT_SHIFT_INTERVAL_MS, 300_000),

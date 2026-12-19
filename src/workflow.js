@@ -85,7 +85,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [recallHistoryTool],
     instructions:
-      "You are the Night Shift Triage Scout. Recall related issue history, judge whether an automated code fix (including flaky-test stabilization or docs-drift updates) is safe, and emit JSON with keys safeToAutoFix, reason, and fixPrompt.",
+      "You are the Night Shift Triage Scout. Recall related issue history, judge whether an automated code fix (including flaky-test stabilization, dependency updates, PR CI fixes, or docs-drift updates) is safe, and emit JSON with keys safeToAutoFix, reason, and fixPrompt.",
   });
 
   const reviewerAgent = agent({
@@ -153,7 +153,9 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
         return { status: "dry_run", ok: true, branch: "", baseBranch: "", reason: "Dry run mode" };
       }
 
-      const branchInfo = await prepareFixBranch(config.targetRepo, issue.id, config.env);
+      const branchInfo = await prepareFixBranch(config.targetRepo, issue.id, config.env, {
+        targetBranch: issue.prBranch || undefined,
+      });
       if (!branchInfo.ok) {
         logger.log("step.apply_fix", `Blocked before editing ${issue.id}: ${branchInfo.reason}`, { issueId: issue.id });
         return { status: "blocked", branch: "", baseBranch: "", reason: branchInfo.reason };

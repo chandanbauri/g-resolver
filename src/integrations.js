@@ -134,21 +134,25 @@ export async function fetchSonarQualityGate(sonar, fetchImpl = fetch) {
   }
 }
 
+function githubHeaders(token) {
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "g-resolver-night-shift",
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 /** Query open GitHub issues (excluding pull requests) via REST API. */
 export async function fetchGithubIssues(github, fetchImpl = fetch) {
   if (!github.repo) {
     return { issues: [], error: null };
   }
-  const headers = {
-    Accept: "application/vnd.github+json",
-    "User-Agent": "g-resolver-night-shift",
-  };
-  if (github.token) {
-    headers.Authorization = `Bearer ${github.token}`;
-  }
   const url = `https://api.github.com/repos/${github.repo}/issues?state=open&per_page=10`;
   try {
-    const res = await fetchImpl(url, { headers });
+    const res = await fetchImpl(url, { headers: githubHeaders(github.token) });
     if (!res.ok) {
       return { issues: [], error: `GitHub API returned HTTP ${res.status}` };
     }
@@ -170,6 +174,61 @@ export async function fetchGithubIssues(github, fetchImpl = fetch) {
     return { issues, error: null };
   } catch (error) {
     return { issues: [], error: `GitHub lookup failed: ${error.message}` };
+  }
+}
+
+const FAILING_CONCLUSIONS = new Set(["failure", "timed_out", "action_required"]);
+
+/** Watch open GitHub PRs and surface the first PR with failing CI check-runs. */
+export async function detectFailingPullRequests(config, fetchImpl = fetch) {
+  if (!config.github.repo || !config.prBabysitter?.enabled) {
+    return { issues: [], error: null };
+  }
+  const headers = githubHeaders(config.github.token);
+  const pullsUrl = `https://api.github.com/repos/${config.github.repo}/pulls?state=open&per_page=5`;
+  try {
+    const res = await fetchImpl(pullsUrl, { headers });
+    if (!res.ok) {
+      return { issues: [], error: `GitHub PR lookup returned HTTP ${res.status}` };
+    }
+    const pulls = await res.json();
+    const issues = [];
+    for (const pr of Array.isArray(pulls) ? pulls : []) {
+      const sha = pr.head?.sha;
+      const branch = pr.head?.ref;
+      if (!sha || !branch) {
+        continue;
+      }
+      const checksUrl = `https://api.github.com/repos/${config.github.repo}/commits/${sha}/check-runs`;
+      const checksRes = await fetchImpl(checksUrl, { headers });
+      if (!checksRes.ok) {
+        continue;
+      }
+      const checksPayload = await checksRes.json();
+      const failed = (checksPayload.check_runs ?? []).filter((run) => FAILING_CONCLUSIONS.has(run.conclusion));
+      if (failed.length === 0) {
+        continue;
+      }
+      const checkNames = failed.map((run) => run.name).join(", ");
+      const summaryLines = failed.map((run) => `${run.name} (${run.conclusion}): ${run.output?.title || run.output?.summary || "failed"}`);
+      issues.push({
+        id: `pr-${pr.number}-${sha.slice(0, 7)}`,
+        source: "pr-babysitter",
+        title: `Fix failing PR #${pr.number} (${checkNames}): ${pr.title}`,
+        severity: "CRITICAL",
+        type: "BUG",
+        rule: "pr-babysitter",
+        file: "",
+        line: null,
+        prNumber: pr.number,
+        prBranch: branch,
+        url: pr.html_url || "",
+        details: `Open PR #${pr.number} on branch '${branch}' failed checks: ${summaryLines.join("; ")}`,
+      });
+    }
+    return { issues, error: null };
+  } catch (error) {
+    return { issues: [], error: `PR babysitter lookup failed: ${error.message}` };
   }
 }
 
@@ -394,7 +453,97 @@ export async function detectDocsDrift(config) {
   };
 }
 
-/** Discover the next unhandled issue across SonarQube, GitHub, Flaky Tests, Docs Drift, and local scans. */
+function parseJsonSafe(raw) {
+  if (!raw || !raw.trim().startsWith("{")) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Spot vulnerable or outdated npm packages in targetRepo. */
+export async function detectDependencyIssues(config) {
+  if (!config.depsWatch?.enabled) {
+    return { issue: null, error: null };
+  }
+  const pkgPath = path.join(config.targetRepo, "package.json");
+  if (!existsSync(pkgPath)) {
+    return { issue: null, error: null };
+  }
+  let pkg;
+  try {
+    pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  } catch {
+    return { issue: null, error: null };
+  }
+  const depCount = Object.keys(pkg.dependencies ?? {}).length + Object.keys(pkg.devDependencies ?? {}).length;
+  if (depCount === 0) {
+    return { issue: null, error: null };
+  }
+
+  if (existsSync(path.join(config.targetRepo, "package-lock.json"))) {
+    const auditRes = await runProcess("npm", ["audit", "--json", "--omit=dev"], {
+      cwd: config.targetRepo,
+      env: config.env,
+      timeoutMs: 15_000,
+    });
+    const auditJson = parseJsonSafe(auditRes.stdout);
+    const vulns = Object.values(auditJson?.vulnerabilities ?? {}).filter((v) => v?.name && v.severity !== "info");
+    if (vulns.length > 0) {
+      const top = vulns[0];
+      const digest = createHash("sha256").update(`audit:${top.name}:${top.range || ""}`).digest("hex").slice(0, 8);
+      return {
+        issue: {
+          id: `deps-${top.name.replaceAll(/[^a-z0-9]+/gi, "-")}-${digest}`,
+          source: "dependency-watch",
+          title: `Update vulnerable dependency ${top.name} (${top.severity})`,
+          severity: top.severity === "critical" || top.severity === "high" ? "CRITICAL" : "MAJOR",
+          type: "VULNERABILITY",
+          rule: "dependency-night-watch",
+          file: "package.json",
+          line: null,
+          details: `npm audit reported ${top.severity} vulnerability in '${top.name}' (range ${top.range || "*"}, fixAvailable=${Boolean(top.fixAvailable)}).`,
+        },
+        error: null,
+      };
+    }
+  }
+
+  const outdatedRes = await runProcess("npm", ["outdated", "--json"], {
+    cwd: config.targetRepo,
+    env: config.env,
+    timeoutMs: 15_000,
+  });
+  const outdatedJson = parseJsonSafe(outdatedRes.stdout);
+  if (outdatedJson && !outdatedJson.error) {
+    const entries = Object.entries(outdatedJson);
+    if (entries.length > 0) {
+      const [name, info] = entries[0];
+      const targetVer = info?.wanted || info?.latest || "latest";
+      const digest = createHash("sha256").update(`${name}:${info?.current}:${targetVer}`).digest("hex").slice(0, 8);
+      return {
+        issue: {
+          id: `deps-${name.replaceAll(/[^a-z0-9]+/gi, "-")}-${digest}`,
+          source: "dependency-watch",
+          title: `Update outdated package ${name} (${info?.current || "?"} -> ${targetVer})`,
+          severity: "MINOR",
+          type: "DEPENDENCY",
+          rule: "dependency-night-watch",
+          file: "package.json",
+          line: null,
+          details: `Package '${name}' is outdated (current=${info?.current}, wanted=${info?.wanted}, latest=${info?.latest}). Update safely and verify tests.`,
+        },
+        error: null,
+      };
+    }
+  }
+  return { issue: null, error: null };
+}
+
+/** Discover the next unhandled issue across SonarQube, PRs, GitHub, Flaky Tests, Dependencies, Docs Drift, and local scans. */
 export async function discoverNextIssue(config, memory, fetchImpl = fetch) {
   const errors = [];
   const candidates = [];
@@ -404,6 +553,12 @@ export async function discoverNextIssue(config, memory, fetchImpl = fetch) {
     errors.push(sonarRes.error);
   }
   candidates.push(...sonarRes.issues);
+
+  const prRes = await detectFailingPullRequests(config, fetchImpl);
+  if (prRes.error) {
+    errors.push(prRes.error);
+  }
+  candidates.push(...prRes.issues);
 
   const ghRes = await fetchGithubIssues(config.github, fetchImpl);
   if (ghRes.error) {
@@ -420,6 +575,14 @@ export async function discoverNextIssue(config, memory, fetchImpl = fetch) {
   const flakeIssue = await detectFlakyTests(config);
   if (flakeIssue && !(await memory.hasHandledIssue(flakeIssue.id))) {
     return { status: "discovered", issue: flakeIssue, candidateCount: candidates.length + 1, errors };
+  }
+
+  const depsRes = await detectDependencyIssues(config);
+  if (depsRes.error) {
+    errors.push(depsRes.error);
+  }
+  if (depsRes.issue && !(await memory.hasHandledIssue(depsRes.issue.id))) {
+    return { status: "discovered", issue: depsRes.issue, candidateCount: candidates.length + 1, errors };
   }
 
   const driftIssue = await detectDocsDrift(config);
@@ -449,8 +612,8 @@ async function git(targetRepo, args, env) {
   return runProcess("git", ["-C", targetRepo, ...args], { cwd: targetRepo, env, timeoutMs: 30_000 });
 }
 
-/** Verify clean working tree and create (or reset on retry) an isolated fix branch for the issue. */
-export async function prepareFixBranch(targetRepo, issueId, env = process.env) {
+/** Verify clean working tree and create (or checkout/reset) the fix branch for the issue. */
+export async function prepareFixBranch(targetRepo, issueId, env = process.env, options = {}) {
   const inRepo = await git(targetRepo, ["rev-parse", "--is-inside-work-tree"], env);
   if (!inRepo.ok) {
     return { ok: false, reason: "Target directory is not a git repository" };
@@ -463,7 +626,7 @@ export async function prepareFixBranch(targetRepo, issueId, env = process.env) {
   const branchRes = await git(targetRepo, ["rev-parse", "--abbrev-ref", "HEAD"], env);
   const currentBranch = branchRes.ok && branchRes.stdout.trim() ? branchRes.stdout.trim() : "main";
   const slug = issueId.toLowerCase().replaceAll(/[^a-z0-9._-]+/g, "-").replaceAll(/^-|-$/g, "").slice(0, 48) || "issue";
-  const branch = `night-shift/${slug}`;
+  const branch = options.targetBranch || `night-shift/${slug}`;
 
   if (currentBranch === branch) {
     // Resuming after a mid-step crash on this issue's own branch: reset partial edits before retrying Tirion.
@@ -475,6 +638,18 @@ export async function prepareFixBranch(targetRepo, issueId, env = process.env) {
   const dirty = await git(targetRepo, ["status", "--porcelain", "--", ".", ...EXCLUDED_GIT_PATHS], env);
   if (!dirty.ok || dirty.stdout.trim().length > 0) {
     return { ok: false, reason: "Target repository has uncommitted local changes" };
+  }
+
+  if (options.targetBranch) {
+    let checkout = await git(targetRepo, ["checkout", branch], env);
+    if (!checkout.ok) {
+      await git(targetRepo, ["fetch", "origin", branch], env);
+      checkout = await git(targetRepo, ["checkout", "-B", branch, `origin/${branch}`], env);
+    }
+    if (!checkout.ok) {
+      return { ok: false, reason: `Failed to checkout PR branch ${branch}: ${checkout.stderr.trim()}` };
+    }
+    return { ok: true, baseBranch: currentBranch, branch };
   }
 
   const checkout = await git(targetRepo, ["checkout", "-B", branch], env);
@@ -583,8 +758,12 @@ export async function verifyAndFinalizeFix(config, branchInfo, issue, fetchImpl 
     };
   }
 
-  let prUrl = "";
-  if (config.github.openPr && config.github.repo) {
+  let prUrl = issue.url || "";
+  if (issue.source === "pr-babysitter") {
+    if (config.prBabysitter?.pushFixes || config.github.openPr) {
+      await git(config.targetRepo, ["push", "origin", branchInfo.branch], config.env);
+    }
+  } else if (config.github.openPr && config.github.repo) {
     const pushRes = await git(config.targetRepo, ["push", "-u", "origin", branchInfo.branch], config.env);
     if (pushRes.ok) {
       const prRes = await runProcess(

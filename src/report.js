@@ -21,9 +21,10 @@ export async function generateMorningReport({ config, memory, runsStore, fetchIm
   const resolved = outcomes.filter((item) => item.metadata?.status === "resolved");
   const flakyFixed = resolved.filter((item) => item.metadata?.source === "flaky-test");
   const docsUpdated = resolved.filter((item) => item.metadata?.source === "docs-drift");
-  const issuesResolved = resolved.filter(
-    (item) => item.metadata?.source !== "flaky-test" && item.metadata?.source !== "docs-drift"
-  );
+  const depsUpdated = resolved.filter((item) => item.metadata?.source === "dependency-watch");
+  const prsFixed = resolved.filter((item) => item.metadata?.source === "pr-babysitter");
+  const specialSources = new Set(["flaky-test", "docs-drift", "dependency-watch", "pr-babysitter"]);
+  const issuesResolved = resolved.filter((item) => !specialSources.has(item.metadata?.source));
   const attention = outcomes.filter((item) => item.metadata?.status !== "resolved");
   const recoveries = events.filter((ev) => ev.type === "shift.resumed");
   const cycles = events.filter((ev) => ev.type === "cycle.completed");
@@ -40,7 +41,9 @@ export async function generateMorningReport({ config, memory, runsStore, fetchIm
     "",
     "## Summary",
     `- Issues & tech debt resolved: ${issuesResolved.length}`,
+    `- Pull requests fixed: ${prsFixed.length}`,
     `- Flaky tests fixed: ${flakyFixed.length}`,
+    `- Dependencies updated: ${depsUpdated.length}`,
     `- Docs drift updated: ${docsUpdated.length}`,
     `- Resolved & gated total: ${resolved.length}`,
     `- Needs your attention: ${attention.length}`,

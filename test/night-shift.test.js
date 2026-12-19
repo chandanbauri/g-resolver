@@ -507,3 +507,187 @@ test("docs drift fixer detects undocumented export in latest commit and commits 
     rmSync(stateBase, { recursive: true, force: true });
   }
 });
+
+test("dependency night watch detects vulnerable npm dependency, applies update via Tirion, and updates Morning Report", async () => {
+  const targetRepo = await createTempTargetRepo();
+  const toolsDir = mkdtempSync(path.join(os.tmpdir(), "g-resolver-deps-tools-"));
+  const stateBase = mkdtempSync(path.join(os.tmpdir(), "g-resolver-deps-state-"));
+
+  try {
+    writeFileSync(
+      path.join(targetRepo, "package.json"),
+      JSON.stringify({ name: "sample-target", version: "1.0.0", type: "module", dependencies: { "left-pad": "1.0.0" } }, null, 2)
+    );
+    writeFileSync(path.join(targetRepo, "package-lock.json"), JSON.stringify({ name: "sample-target", lockfileVersion: 3 }));
+    await execGit(targetRepo, ["add", "."]);
+    await execGit(targetRepo, ["commit", "-m", "chore: add sample dependency"]);
+
+    // Fake npm executable reporting a vulnerable dependency on `npm audit --json`.
+    const fakeNpm = path.join(toolsDir, "npm");
+    writeFileSync(
+      fakeNpm,
+      [
+        `#!${process.execPath}`,
+        "if (process.argv.includes('audit')) {",
+        "  process.stdout.write(JSON.stringify({ vulnerabilities: { 'left-pad': { name: 'left-pad', severity: 'high', range: '<1.3.0', fixAvailable: true } } }));",
+        "  process.exit(1);",
+        "}",
+        "process.stdout.write('{}');",
+      ].join("\n"),
+      "utf8"
+    );
+    chmodSync(fakeNpm, 0o755);
+
+    const tirionScript = path.join(toolsDir, "tirion-deps.mjs");
+    writeFileSync(
+      tirionScript,
+      [
+        `#!${process.execPath}`,
+        "import { readFileSync, writeFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        "const pkgPath = path.join(process.cwd(), 'package.json');",
+        "const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));",
+        "pkg.dependencies['left-pad'] = '1.3.0';",
+        "writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));",
+        "process.stdout.write('Updated left-pad to 1.3.0');",
+      ].join("\n"),
+      "utf8"
+    );
+    chmodSync(tirionScript, 0o755);
+
+    const env = {
+      ...process.env,
+      PATH: `${toolsDir}:${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
+      OMEGA_MODEL: "echo",
+      TIRION_BIN: tirionScript,
+      NIGHT_SHIFT_TEST_CMD: "node test.mjs",
+      NIGHT_SHIFT_FLAKY_RUNS: "0",
+      NIGHT_SHIFT_DOCS_DRIFT: "false",
+      NIGHT_SHIFT_DEPS_WATCH: "true",
+      NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
+      NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
+    };
+
+    const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
+    const logger = createShiftLogger(config.runsDir, { stdout: false });
+    const memory = await openNightShiftMemory(config.memoryDbPath, config.workspaceId);
+    const runtime = await createNightShiftRuntime({ config, memory, logger });
+
+    const cycle = await runtime.runOrResumeCycle();
+    assert.equal(cycle.result.status, "succeeded");
+    assert.equal(cycle.outcome.status, "resolved");
+    assert.match(cycle.outcome.issueId, /^deps-left-pad-/);
+    assert.deepEqual(cycle.outcome.changedFiles, ["package.json"]);
+
+    const report = await generateMorningReport({ config, memory, runsStore: runtime.runsStore });
+    assert.match(report.markdown, /Dependencies updated: 1/);
+
+    runtime.close();
+    memory.close();
+  } finally {
+    rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(toolsDir, { recursive: true, force: true });
+    rmSync(stateBase, { recursive: true, force: true });
+  }
+});
+
+test("pull request babysitter spots failing PR check, fixes PR branch via Tirion, and updates Morning Report", async () => {
+  const targetRepo = await createTempTargetRepo();
+  const toolsDir = mkdtempSync(path.join(os.tmpdir(), "g-resolver-pr-tools-"));
+  const stateBase = mkdtempSync(path.join(os.tmpdir(), "g-resolver-pr-state-"));
+
+  try {
+    // Create an open PR branch with a broken test while main stays green.
+    await execGit(targetRepo, ["checkout", "-b", "feat/login-fix"]);
+    writeFileSync(path.join(targetRepo, "test.mjs"), "import assert from 'node:assert/strict'; assert.equal(1, 2);\n");
+    await execGit(targetRepo, ["add", "test.mjs"]);
+    await execGit(targetRepo, ["commit", "-m", "wip: broken test on PR branch"]);
+    await execGit(targetRepo, ["checkout", "main"]);
+
+    const tirionScript = path.join(toolsDir, "tirion-pr.mjs");
+    writeFileSync(
+      tirionScript,
+      [
+        `#!${process.execPath}`,
+        "import { writeFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        "writeFileSync(path.join(process.cwd(), 'test.mjs'), \"import assert from 'node:assert/strict'; assert.equal(2, 2);\\n\");",
+        "process.stdout.write('Fixed failing test on PR branch');",
+      ].join("\n"),
+      "utf8"
+    );
+    chmodSync(tirionScript, 0o755);
+
+    const fakeFetch = async (url) => {
+      const target = String(url);
+      if (target.includes("/pulls?")) {
+        return new Response(
+          JSON.stringify([
+            {
+              number: 42,
+              title: "Fix login timeout",
+              html_url: "https://github.com/org/repo/pull/42",
+              head: { ref: "feat/login-fix", sha: "abc1234567890" },
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (target.includes("/check-runs")) {
+        return new Response(
+          JSON.stringify({
+            check_runs: [
+              {
+                name: "unit-tests",
+                conclusion: "failure",
+                output: { title: "AssertionError: 1 == 2" },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("[]", { status: 200 });
+    };
+
+    const env = {
+      ...process.env,
+      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
+      OMEGA_MODEL: "echo",
+      TIRION_BIN: tirionScript,
+      GITHUB_REPO: "org/repo",
+      NIGHT_SHIFT_TEST_CMD: "node test.mjs",
+      NIGHT_SHIFT_FLAKY_RUNS: "0",
+      NIGHT_SHIFT_DOCS_DRIFT: "false",
+      NIGHT_SHIFT_DEPS_WATCH: "false",
+      NIGHT_SHIFT_PR_BABYSITTER: "true",
+      NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
+      NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
+    };
+
+    const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
+    const logger = createShiftLogger(config.runsDir, { stdout: false });
+    const memory = await openNightShiftMemory(config.memoryDbPath, config.workspaceId);
+    const runtime = await createNightShiftRuntime({ config, memory, logger, fetchImpl: fakeFetch });
+
+    const cycle = await runtime.runOrResumeCycle();
+    assert.equal(cycle.result.status, "succeeded");
+    assert.equal(cycle.outcome.status, "resolved");
+    assert.equal(cycle.outcome.issueId, "pr-42-abc1234");
+    assert.equal(cycle.outcome.branch, "feat/login-fix");
+    assert.equal(await execGit(targetRepo, ["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+
+    const prCommitMsg = await execGit(targetRepo, ["log", "-n", "1", "--format=%s", "feat/login-fix"]);
+    assert.match(prCommitMsg, /pr-42-abc1234/);
+
+    const report = await generateMorningReport({ config, memory, runsStore: runtime.runsStore });
+    assert.match(report.markdown, /Pull requests fixed: 1/);
+
+    runtime.close();
+    memory.close();
+  } finally {
+    rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(toolsDir, { recursive: true, force: true });
+    rmSync(stateBase, { recursive: true, force: true });
+  }
+});

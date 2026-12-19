@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadConfig, splitCommandArgs } from "../src/config.js";
-import { discoverNextIssue, scanLocalIssues } from "../src/integrations.js";
+import { buildTirionInvocation, discoverNextIssue, scanLocalIssues } from "../src/integrations.js";
 import { createShiftLogger, readShiftEvents } from "../src/logger.js";
 import { openNightShiftMemory } from "../src/memory.js";
 import { generateMorningReport } from "../src/report.js";
@@ -690,4 +690,20 @@ test("pull request babysitter spots failing PR check, fixes PR branch via Tirion
     rmSync(toolsDir, { recursive: true, force: true });
     rmSync(stateBase, { recursive: true, force: true });
   }
+});
+
+test("buildTirionInvocation configures Ollama defaults and strips unsafe http OPENAI_BASE_URL", () => {
+  const cfg = loadConfig({
+    projectDir: REPO_ROOT,
+    env: {
+      OMEGA_MODEL: "ollama:qwen2.5:7b",
+      OPENAI_BASE_URL: "http://34.41.10.8:4000/v1",
+      OPENAI_API_KEY: "dummy",
+    },
+  });
+  const { args, env } = buildTirionInvocation(cfg, "Fix bug");
+  assert.deepEqual(args, ["--in-process", "--access", "workspace", "--prompt", "Fix bug"]);
+  assert.equal(env.TIRION_BUILD_PROVIDER_PROFILE, "ollama");
+  assert.equal(env.TIRION_BUILD_BASE_MODEL, "qwen2.5:7b");
+  assert.equal(env.OPENAI_BASE_URL, undefined);
 });

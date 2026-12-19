@@ -659,14 +659,31 @@ export async function prepareFixBranch(targetRepo, issueId, env = process.env, o
   return { ok: true, baseBranch: currentBranch, branch };
 }
 
+/** Build child env and CLI flags for headless Tirion execution. */
+export function buildTirionInvocation(config, promptText) {
+  const args = ["--in-process", "--access", "workspace", "--prompt", promptText];
+  const env = { ...config.env };
+
+  if (config.modelSpec.startsWith("ollama:")) {
+    env.TIRION_BUILD_PROVIDER_PROFILE = env.TIRION_BUILD_PROVIDER_PROFILE || "ollama";
+    env.TIRION_BUILD_BASE_MODEL = env.TIRION_BUILD_BASE_MODEL || config.modelSpec.slice("ollama:".length);
+    if (env.OPENAI_BASE_URL?.startsWith("http://")) {
+      delete env.OPENAI_BASE_URL;
+      delete env.OPENAI_API_KEY;
+    }
+  }
+  return { args, env };
+}
+
 /** Invoke Tirion CLI in headless --prompt mode inside the target repository. */
 export async function invokeTirion(config, promptText) {
   if (config.shift.dryRun) {
     return { ok: true, dryRun: true, status: "dry_run", stdout: "Dry run skipped tirion invocation", stderr: "" };
   }
-  const result = await runProcess(config.tirionBin, ["--prompt", promptText], {
+  const { args, env } = buildTirionInvocation(config, promptText);
+  const result = await runProcess(config.tirionBin, args, {
     cwd: config.targetRepo,
-    env: config.env,
+    env,
     timeoutMs: config.tirionTimeoutMs,
   });
   if (!result.ok && result.errorCode === "ENOENT") {

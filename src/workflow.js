@@ -85,7 +85,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [recallHistoryTool],
     instructions:
-      "You are the Night Shift Triage Scout. Recall related issue history, judge whether an automated code fix is safe, and emit JSON with keys safeToAutoFix, reason, and fixPrompt.",
+      "You are the Night Shift Triage Scout. Recall related issue history, judge whether an automated code fix (including flaky-test stabilization or docs-drift updates) is safe, and emit JSON with keys safeToAutoFix, reason, and fixPrompt.",
   });
 
   const reviewerAgent = agent({
@@ -243,6 +243,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
       const summary = gateResult.reason || (typeof reviewNote === "string" ? reviewNote.slice(0, 240) : "Completed");
       await memory.recordOutcome({
         issueKey: issue.id,
+        source: issue.source || "issue",
         status,
         summary,
         branch: applyResult.branch || "",

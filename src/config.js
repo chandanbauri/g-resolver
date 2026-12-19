@@ -45,6 +45,14 @@ function parsePositiveNumber(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function parseNonNegativeInt(value, fallback) {
+  if (value === undefined || value === "") {
+    return fallback;
+  }
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 /** Load .env when present and resolve normalized Night Shift runtime configuration. */
 export function loadConfig(options = {}) {
   const projectDir = path.resolve(options.projectDir ?? process.cwd());
@@ -81,6 +89,12 @@ export function loadConfig(options = {}) {
       repo: env.GITHUB_REPO?.trim() || "",
       token: env.GITHUB_TOKEN?.trim() || "",
       openPr: env.NIGHT_SHIFT_OPEN_PR === "true",
+    },
+    flaky: {
+      runs: parseNonNegativeInt(options.flakyRuns ?? env.NIGHT_SHIFT_FLAKY_RUNS, 3),
+    },
+    docsDrift: {
+      enabled: (options.docsDrift ?? env.NIGHT_SHIFT_DOCS_DRIFT) !== "false",
     },
     shift: {
       hours: parsePositiveNumber(options.hours ?? env.NIGHT_SHIFT_HOURS, 6),

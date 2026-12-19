@@ -189,7 +189,8 @@ test("workflow commits fix on branch only when tests and SonarQube gate pass, an
     assert.equal(await execGit(targetRepo, ["status", "--porcelain"]), "");
 
     const report = await generateMorningReport({ config, memory, runsStore: runtime.runsStore });
-    assert.match(report.markdown, /Resolved & gated: 1/);
+    assert.match(report.markdown, /Issues & tech debt resolved: 1/);
+    assert.match(report.markdown, /Resolved & gated total: 1/);
     assert.match(report.markdown, /Needs your attention: 1/);
     assert.ok(existsSync(report.reportPath));
 
@@ -367,6 +368,142 @@ test("cli shift, status, and report commands execute cleanly", async () => {
     assert.match(reportOut, /Morning Report/);
   } finally {
     rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(stateBase, { recursive: true, force: true });
+  }
+});
+
+test("flaky test hunter detects intermittent failure, requires multi-run pass streak, and updates Morning Report", async () => {
+  const targetRepo = await createTempTargetRepo();
+  const toolsDir = mkdtempSync(path.join(os.tmpdir(), "g-resolver-flake-tools-"));
+  const stateBase = mkdtempSync(path.join(os.tmpdir(), "g-resolver-flake-state-"));
+  const counterFile = path.join(stateBase, "test-runs.txt");
+
+  try {
+    // Make test.mjs intermittently fail every 2nd run until stabilized.
+    writeFileSync(
+      path.join(targetRepo, "test.mjs"),
+      [
+        "import assert from 'node:assert/strict';",
+        "import { appendFileSync, readFileSync } from 'node:fs';",
+        `const counter = ${JSON.stringify(counterFile)};`,
+        "appendFileSync(counter, '1\\n');",
+        "const n = readFileSync(counter, 'utf8').trim().split('\\n').length;",
+        "assert.notEqual(n % 2, 0, 'Simulated intermittent race condition');",
+      ].join("\n")
+    );
+    await execGit(targetRepo, ["add", "."]);
+    await execGit(targetRepo, ["commit", "-m", "test: introduce flaky check"]);
+
+    const tirionScript = path.join(toolsDir, "tirion-flake.mjs");
+    writeFileSync(
+      tirionScript,
+      [
+        `#!${process.execPath}`,
+        "import { writeFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        "writeFileSync(path.join(process.cwd(), 'test.mjs'), \"import assert from 'node:assert/strict'; assert.equal(1, 1);\\n\");",
+        "process.stdout.write('Stabilized flaky test');",
+      ].join("\n"),
+      "utf8"
+    );
+    chmodSync(tirionScript, 0o755);
+
+    const env = {
+      ...process.env,
+      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
+      OMEGA_MODEL: "echo",
+      TIRION_BIN: tirionScript,
+      NIGHT_SHIFT_FLAKY_RUNS: "3",
+      NIGHT_SHIFT_DOCS_DRIFT: "false",
+      NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
+      NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
+    };
+
+    const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
+    const logger = createShiftLogger(config.runsDir, { stdout: false });
+    const memory = await openNightShiftMemory(config.memoryDbPath, config.workspaceId);
+    const runtime = await createNightShiftRuntime({ config, memory, logger });
+
+    const cycle = await runtime.runOrResumeCycle();
+    assert.equal(cycle.result.status, "succeeded");
+    assert.equal(cycle.outcome.status, "resolved");
+    assert.equal(cycle.outcome.gateStatus, "STREAK_3_PASS");
+    assert.match(cycle.outcome.issueId, /^flake-/);
+
+    const report = await generateMorningReport({ config, memory, runsStore: runtime.runsStore });
+    assert.match(report.markdown, /Flaky tests fixed: 1/);
+
+    runtime.close();
+    memory.close();
+  } finally {
+    rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(toolsDir, { recursive: true, force: true });
+    rmSync(stateBase, { recursive: true, force: true });
+  }
+});
+
+test("docs drift fixer detects undocumented export in latest commit and commits README update", async () => {
+  const targetRepo = await createTempTargetRepo();
+  const toolsDir = mkdtempSync(path.join(os.tmpdir(), "g-resolver-drift-tools-"));
+  const stateBase = mkdtempSync(path.join(os.tmpdir(), "g-resolver-drift-state-"));
+
+  try {
+    writeFileSync(path.join(targetRepo, "README.md"), "# Sample App\n\nExports `greet`.\n");
+    await execGit(targetRepo, ["add", "README.md"]);
+    await execGit(targetRepo, ["commit", "-m", "docs: add README"]);
+
+    // Code-only commit adding a new public export without updating README.md.
+    writeFileSync(
+      path.join(targetRepo, "src", "app.js"),
+      "export function greet(name) { return `hi ${name}`; }\nexport function computeChecksums(x) { return x.length; }\n"
+    );
+    await execGit(targetRepo, ["add", "src/app.js"]);
+    await execGit(targetRepo, ["commit", "-m", "feat: add computeChecksums helper"]);
+
+    const tirionScript = path.join(toolsDir, "tirion-docs.mjs");
+    writeFileSync(
+      tirionScript,
+      [
+        `#!${process.execPath}`,
+        "import { appendFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        "appendFileSync(path.join(process.cwd(), 'README.md'), '\\n- `computeChecksums(x)` helper\\n');",
+        "process.stdout.write('Updated README with computeChecksums');",
+      ].join("\n"),
+      "utf8"
+    );
+    chmodSync(tirionScript, 0o755);
+
+    const env = {
+      ...process.env,
+      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
+      OMEGA_MODEL: "echo",
+      TIRION_BIN: tirionScript,
+      NIGHT_SHIFT_FLAKY_RUNS: "0",
+      NIGHT_SHIFT_DOCS_DRIFT: "true",
+      NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
+      NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
+    };
+
+    const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
+    const logger = createShiftLogger(config.runsDir, { stdout: false });
+    const memory = await openNightShiftMemory(config.memoryDbPath, config.workspaceId);
+    const runtime = await createNightShiftRuntime({ config, memory, logger });
+
+    const cycle = await runtime.runOrResumeCycle();
+    assert.equal(cycle.result.status, "succeeded");
+    assert.equal(cycle.outcome.status, "resolved");
+    assert.match(cycle.outcome.issueId, /^docs-drift-/);
+    assert.deepEqual(cycle.outcome.changedFiles, ["README.md"]);
+
+    const report = await generateMorningReport({ config, memory, runsStore: runtime.runsStore });
+    assert.match(report.markdown, /Docs drift updated: 1/);
+
+    runtime.close();
+    memory.close();
+  } finally {
+    rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(toolsDir, { recursive: true, force: true });
     rmSync(stateBase, { recursive: true, force: true });
   }
 });

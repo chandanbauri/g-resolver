@@ -27,16 +27,16 @@ export async function openNightShiftMemory(memoryDbPath, workspaceId) {
     return results.map((hit) => hit.record.content);
   }
 
-  async function recordOutcome({ issueKey, status, summary, branch = "", gateStatus = "unknown" }) {
+  async function recordOutcome({ issueKey, source = "issue", status, summary, branch = "", gateStatus = "unknown" }) {
     const importance = status === "resolved" ? 0.8 : 0.9;
     return store.put({
       scope: "workspace",
       workspaceId,
       kind: "episodic",
-      content: `${issueKey} [${status}] (gate=${gateStatus}${branch ? `, branch=${branch}` : ""}): ${summary}`,
-      tags: ["night-shift-outcome", issueKey, status],
+      content: `${issueKey} [${status}] (source=${source}, gate=${gateStatus}${branch ? `, branch=${branch}` : ""}): ${summary}`,
+      tags: ["night-shift-outcome", issueKey, source, status],
       importance,
-      metadata: { issueKey, status, branch, gateStatus },
+      metadata: { issueKey, source, status, branch, gateStatus },
     });
   }
 

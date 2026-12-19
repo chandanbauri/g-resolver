@@ -19,6 +19,11 @@ export async function generateMorningReport({ config, memory, runsStore, fetchIm
   const workflowRuns = await runsStore.list();
 
   const resolved = outcomes.filter((item) => item.metadata?.status === "resolved");
+  const flakyFixed = resolved.filter((item) => item.metadata?.source === "flaky-test");
+  const docsUpdated = resolved.filter((item) => item.metadata?.source === "docs-drift");
+  const issuesResolved = resolved.filter(
+    (item) => item.metadata?.source !== "flaky-test" && item.metadata?.source !== "docs-drift"
+  );
   const attention = outcomes.filter((item) => item.metadata?.status !== "resolved");
   const recoveries = events.filter((ev) => ev.type === "shift.resumed");
   const cycles = events.filter((ev) => ev.type === "cycle.completed");
@@ -34,7 +39,10 @@ export async function generateMorningReport({ config, memory, runsStore, fetchIm
     `Window: ${durationLabel} (${cycles.length} cycles, ${workflowRuns.length} Omega workflow runs)`,
     "",
     "## Summary",
-    `- Resolved & gated: ${resolved.length}`,
+    `- Issues & tech debt resolved: ${issuesResolved.length}`,
+    `- Flaky tests fixed: ${flakyFixed.length}`,
+    `- Docs drift updated: ${docsUpdated.length}`,
+    `- Resolved & gated total: ${resolved.length}`,
     `- Needs your attention: ${attention.length}`,
     `- Crash recoveries (pull-the-plug): ${recoveries.length}`,
     "",

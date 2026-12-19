@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
@@ -242,7 +243,158 @@ export function scanLocalIssues(targetRepo) {
   return found;
 }
 
-/** Discover the next unhandled issue across SonarQube, GitHub, and local backlog/scans. */
+/** Run the configured test command up to `runs` consecutive times. */
+export async function runTestSuite(config, runs = 1) {
+  if (config.testCmd.command === "npm" && !existsSync(path.join(config.targetRepo, "package.json"))) {
+    return { skipped: true, totalRuns: 0, passedRuns: 0, failedRuns: 0, failures: [] };
+  }
+  const failures = [];
+  let passedRuns = 0;
+  for (let attempt = 1; attempt <= runs; attempt += 1) {
+    const res = await runProcess(config.testCmd.command, config.testCmd.args, {
+      cwd: config.targetRepo,
+      env: config.env,
+      timeoutMs: 180_000,
+    });
+    if (res.ok) {
+      passedRuns += 1;
+    } else {
+      failures.push({
+        attempt,
+        code: res.code,
+        snippet: (res.stderr || res.stdout || `exit ${res.code}`).trim().slice(-400),
+      });
+    }
+  }
+  return { skipped: false, totalRuns: runs, passedRuns, failedRuns: failures.length, failures };
+}
+
+/** Rerun the test suite multiple times to catch intermittent or failing tests. */
+export async function detectFlakyTests(config) {
+  if (config.flaky.runs < 2) {
+    return null;
+  }
+  const suite = await runTestSuite(config, config.flaky.runs);
+  if (suite.skipped || suite.failedRuns === 0) {
+    return null;
+  }
+  const firstFailure = suite.failures[0];
+  const digest = createHash("sha256").update(firstFailure.snippet).digest("hex").slice(0, 10);
+  const intermittent = suite.passedRuns > 0;
+  const label = intermittent ? "Flaky test detected" : "Failing test suite detected";
+  return {
+    id: `flake-${digest}`,
+    source: "flaky-test",
+    title: `${label} (passed ${suite.passedRuns}/${suite.totalRuns} runs)`,
+    severity: "CRITICAL",
+    type: "BUG",
+    rule: "flaky-test-hunter",
+    file: "",
+    line: null,
+    details: `${label} across ${suite.totalRuns} consecutive runs of '${config.testCmd.command} ${config.testCmd.args.join(" ")}'.\nSample failure (run #${firstFailure.attempt}):\n${firstFailure.snippet}`,
+  };
+}
+
+function collectMarkdownText(targetRepo) {
+  const parts = [];
+  const readmePath = path.join(targetRepo, "README.md");
+  if (existsSync(readmePath)) {
+    parts.push(readFileSync(readmePath, "utf8"));
+  }
+  const docsDir = path.join(targetRepo, "docs");
+  if (existsSync(docsDir)) {
+    for (const entry of readdirSync(docsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(".md")) {
+        parts.push(readFileSync(path.join(docsDir, entry.name), "utf8"));
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
+function extractAddedSymbolsFromDiff(diffText) {
+  const symbols = new Set();
+  for (const line of diffText.split("\n")) {
+    if (!line.startsWith("+") || line.startsWith("+++")) {
+      continue;
+    }
+    const exportMatch = /^\+\s*export\s+(?:async\s+)?(?:function|const|class)\s+([A-Za-z0-9_]+)/.exec(line);
+    if (exportMatch) {
+      symbols.add(exportMatch[1]);
+    }
+    const envMatch = /^\+([A-Z][A-Z0-9_]{2,})=/.exec(line);
+    if (envMatch) {
+      symbols.add(envMatch[1]);
+    }
+  }
+  return [...symbols];
+}
+
+/** Detect new exported symbols, scripts, or env keys in HEAD missing from docs. */
+export async function detectDocsDrift(config) {
+  if (!config.docsDrift.enabled) {
+    return null;
+  }
+  const docsText = collectMarkdownText(config.targetRepo);
+  if (!docsText) {
+    return null;
+  }
+
+  const headInfo = await git(config.targetRepo, ["show", "--name-only", "--format=%H|%s", "HEAD"], config.env);
+  if (!headInfo.ok || !headInfo.stdout.trim()) {
+    return null;
+  }
+  const [header, ...changedFiles] = headInfo.stdout.trim().split("\n").filter(Boolean);
+  const [headSha = "", subject = ""] = header.split("|");
+  if (!headSha || changedFiles.some((file) => file.endsWith(".md"))) {
+    return null;
+  }
+
+  const codeFiles = changedFiles.filter(
+    (file) => /\.(js|mjs|ts|tsx|py|go)$/i.test(file) || file === "package.json" || file === ".env.example"
+  );
+  if (codeFiles.length === 0) {
+    return null;
+  }
+
+  const diffRes = await git(config.targetRepo, ["show", "--unified=0", "--format=", "HEAD"], config.env);
+  const drifted = extractAddedSymbolsFromDiff(diffRes.ok ? diffRes.stdout : "").filter(
+    (symbol) => !docsText.includes(symbol)
+  );
+
+  const pkgPath = path.join(config.targetRepo, "package.json");
+  if (changedFiles.includes("package.json") && existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+      for (const scriptName of Object.keys(pkg.scripts ?? {})) {
+        if (scriptName !== "test" && !docsText.includes(scriptName)) {
+          drifted.push(`npm run ${scriptName}`);
+        }
+      }
+    } catch {
+      // Ignore malformed package.json during drift inspection.
+    }
+  }
+
+  const uniqueDrifted = [...new Set(drifted)];
+  if (uniqueDrifted.length === 0) {
+    return null;
+  }
+  const shortSha = headSha.slice(0, 8);
+  return {
+    id: `docs-drift-${shortSha}`,
+    source: "docs-drift",
+    title: `Docs drift after ${shortSha}: ${uniqueDrifted.slice(0, 3).join(", ")} undocumented`,
+    severity: "MINOR",
+    type: "CODE_SMELL",
+    rule: "docs-drift-fixer",
+    file: "README.md",
+    line: null,
+    details: `Commit ${shortSha} (${subject}) modified [${codeFiles.join(", ")}] without updating docs. Undocumented additions: ${uniqueDrifted.join(", ")}.`,
+  };
+}
+
+/** Discover the next unhandled issue across SonarQube, GitHub, Flaky Tests, Docs Drift, and local scans. */
 export async function discoverNextIssue(config, memory, fetchImpl = fetch) {
   const errors = [];
   const candidates = [];
@@ -259,13 +411,27 @@ export async function discoverNextIssue(config, memory, fetchImpl = fetch) {
   }
   candidates.push(...ghRes.issues);
 
-  if (config.shift.scanLocal && candidates.length === 0) {
-    candidates.push(...scanLocalIssues(config.targetRepo));
-  }
-
   for (const issue of candidates) {
     if (!(await memory.hasHandledIssue(issue.id))) {
       return { status: "discovered", issue, candidateCount: candidates.length, errors };
+    }
+  }
+
+  const flakeIssue = await detectFlakyTests(config);
+  if (flakeIssue && !(await memory.hasHandledIssue(flakeIssue.id))) {
+    return { status: "discovered", issue: flakeIssue, candidateCount: candidates.length + 1, errors };
+  }
+
+  const driftIssue = await detectDocsDrift(config);
+  if (driftIssue && !(await memory.hasHandledIssue(driftIssue.id))) {
+    return { status: "discovered", issue: driftIssue, candidateCount: candidates.length + 1, errors };
+  }
+
+  if (config.shift.scanLocal) {
+    for (const issue of scanLocalIssues(config.targetRepo)) {
+      if (!(await memory.hasHandledIssue(issue.id))) {
+        return { status: "discovered", issue, candidateCount: candidates.length + 1, errors };
+      }
     }
   }
   return { status: "idle", issue: null, candidateCount: candidates.length, errors };
@@ -377,19 +543,17 @@ export async function verifyAndFinalizeFix(config, branchInfo, issue, fetchImpl 
     return { passed: false, committed: false, gateStatus: "NO_CHANGES", changedFiles: [], reason: "Tirion produced no file changes" };
   }
 
-  const testResult = await runProcess(config.testCmd.command, config.testCmd.args, {
-    cwd: config.targetRepo,
-    env: config.env,
-    timeoutMs: 180_000,
-  });
-  if (!testResult.ok) {
+  const requiredRuns = issue.source === "flaky-test" ? Math.max(2, config.flaky.runs) : 1;
+  const testResult = await runTestSuite(config, requiredRuns);
+  if (!testResult.skipped && testResult.failedRuns > 0) {
     await cleanupFailedBranchChanges(config.targetRepo, branchInfo.baseBranch, config.env);
+    const first = testResult.failures[0];
     return {
       passed: false,
       committed: false,
       gateStatus: "TESTS_FAILED",
       changedFiles,
-      reason: `Tests failed (exit ${testResult.code}): ${(testResult.stderr || testResult.stdout).slice(-400)}`,
+      reason: `Tests failed (${testResult.passedRuns}/${testResult.totalRuns} passed, exit ${first.code}): ${first.snippet}`,
     };
   }
 
@@ -451,7 +615,7 @@ export async function verifyAndFinalizeFix(config, branchInfo, issue, fetchImpl 
   return {
     passed: true,
     committed: true,
-    gateStatus: sonarGate.configured ? sonarGate.status : "LOCAL_PASS",
+    gateStatus: sonarGate.configured ? sonarGate.status : (requiredRuns > 1 ? `STREAK_${requiredRuns}_PASS` : "LOCAL_PASS"),
     changedFiles,
     prUrl,
   };

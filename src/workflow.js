@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import {
   SqliteOmegaDurableTaskJournalStore,
   SqliteWorkflowRunStore,
@@ -62,12 +63,37 @@ function extractLastJsonObject(text) {
   return lastValid;
 }
 
+function readTargetSnippet(targetRepo, filePath, lineNumber) {
+  if (!targetRepo || !filePath) {
+    return "";
+  }
+  const repoRoot = path.resolve(targetRepo);
+  const fullPath = path.resolve(repoRoot, filePath);
+  if (fullPath !== repoRoot && !fullPath.startsWith(`${repoRoot}${path.sep}`)) {
+    return "";
+  }
+  if (!existsSync(fullPath)) {
+    return "";
+  }
+  try {
+    const lines = readFileSync(fullPath, "utf8").split("\n");
+    const center = Number.isInteger(lineNumber) && lineNumber > 0 ? lineNumber : 1;
+    const start = Math.max(1, center - 4);
+    const end = Math.min(lines.length, center + 4);
+    return `Code context (${filePath} lines ${start}-${end}):\n\`\`\`\n${lines.slice(start - 1, end).join("\n")}\n\`\`\``;
+  } catch {
+    return "";
+  }
+}
+
 /** Parse triage agent output into a structured fix brief grounded with the concrete issue details. */
-export function parseTriageDecision(triageContent, issue) {
+export function parseTriageDecision(triageContent, issue, targetRepo = "") {
+  const snippet = readTargetSnippet(targetRepo, issue?.file, issue?.line);
   const groundedHeader = [
     `Fix ${issue.source} issue ${issue.id}: ${issue.title}.`,
     issue.file ? `Target file: ${issue.file}${issue.line ? `:${issue.line}` : ""}.` : "",
     issue.details ? `Details: ${issue.details}` : "",
+    snippet,
     "Use your tools to edit only the target file(s) minimally, then reply briefly without running test suites (the verification gate runs tests after you exit).",
   ]
     .filter(Boolean)
@@ -175,7 +201,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
       required: ["issue"],
     },
     execute: async ({ issue, triageContent }) => {
-      const decision = parseTriageDecision(triageContent, issue);
+      const decision = parseTriageDecision(triageContent, issue, config.targetRepo);
       if (!decision.safeToAutoFix) {
         logger.log("step.apply_fix", `Skipped unsafe issue ${issue.id}: ${decision.reason}`, { issueId: issue.id });
         return { status: "skipped_unsafe", branch: "", baseBranch: "", reason: decision.reason };

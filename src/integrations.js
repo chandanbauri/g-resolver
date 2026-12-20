@@ -671,7 +671,7 @@ export function buildTirionInvocation(config, promptText) {
     "--timeout",
     String(tirionSeconds),
     "--extra-instructions",
-    "Night Shift handles test execution and git commits after you finish. Edit only the target file(s) with minimal changes and exit immediately without running npm test, linters, or git commit.",
+    "Night Shift handles test execution and git commits after you finish. Edit only the target file(s) with minimal changes, copy exact verbatim search text for apply_patch (with operations as a native JSON array), prefer simple O(n) string helpers over complex or backtracking regexes, and exit immediately without running npm test, linters, or git commit.",
   ];
   if (config.env.TIRION_REASONING_EFFORT) {
     args.push("--reasoning-effort", config.env.TIRION_REASONING_EFFORT);

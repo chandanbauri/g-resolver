@@ -130,6 +130,14 @@ test("parseTriageDecision handles structured JSON and freeform fallback", () => 
   const fallback = parseTriageDecision("plain echo response without json", issue);
   assert.equal(fallback.safeToAutoFix, true);
   assert.match(fallback.fixPrompt, /sonar-1/);
+
+  const withSnippet = parseTriageDecision(
+    '{"safeToAutoFix":true,"reason":"ok","fixPrompt":"Simplify"}',
+    { ...issue, file: "src/config.js", line: 83 },
+    REPO_ROOT
+  );
+  assert.match(withSnippet.fixPrompt, /Code context \(src\/config\.js lines 79-87\):/);
+  assert.match(withSnippet.fixPrompt, /SONAR_HOST_URL/);
 });
 
 test("discoverNextIssue prioritizes SonarQube and skips memory-handled issues", async () => {

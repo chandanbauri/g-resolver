@@ -425,9 +425,10 @@ test("cli shift, status, and report commands execute cleanly", async () => {
     });
 
   try {
-    await runCliCmd(["shift", "--dry-run", "--max-cycles", "1", "--interval-ms", "10"]);
+    const shiftOut = await runCliCmd(["shift", "--dry-run", "--max-cycles", "2", "--interval-ms", "50"]);
+    assert.match(shiftOut, /Night Shift finished after 2 cycle\(s\)/);
     const statusJson = JSON.parse(await runCliCmd(["status"]));
-    assert.equal(statusJson.runsCount, 1);
+    assert.equal(statusJson.runsCount, 2);
     assert.equal(statusJson.interruptedThread, null);
     assert.equal(statusJson.outcomesCount, 1);
 

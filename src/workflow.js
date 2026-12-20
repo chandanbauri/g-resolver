@@ -94,7 +94,7 @@ export function parseTriageDecision(triageContent, issue, targetRepo = "") {
     issue.file ? `Target file: ${issue.file}${issue.line ? `:${issue.line}` : ""}.` : "",
     issue.details ? `Details: ${issue.details}` : "",
     snippet,
-    "Use your tools to edit only the target file(s) minimally, then reply briefly without running test suites (the verification gate runs tests after you exit).",
+    "Use your tools to edit only the target file(s) minimally while strictly preserving exact runtime behavior and edge cases (never drop existing normalization or validation logic), then reply briefly without running test suites (the verification gate runs tests after you exit).",
   ]
     .filter(Boolean)
     .join("\n");
@@ -144,7 +144,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [recallHistoryTool],
     instructions:
-      "You are the Night Shift Triage Scout. Call recall_issue_history once to check past runs (empty notes [] simply means a new issue, so still approve safe fixes). Code smells (including SonarQube regex/complexity rules), bug fixes, flaky tests, dependency updates, PR check fixes, and docs drift are safe (safeToAutoFix: true). Set safeToAutoFix: false only for destructive database migrations, secret/auth changes, or irreversible infra edits. Reply with one JSON object: {\"safeToAutoFix\": boolean, \"reason\": string, \"fixPrompt\": string}.",
+      "You are the Night Shift Triage Scout. Call recall_issue_history once to check past runs (empty notes [] simply means a new issue, so still approve safe fixes). Code smells (including SonarQube regex/complexity rules), bug fixes, flaky tests, dependency updates, PR check fixes, and docs drift are safe (safeToAutoFix: true). Set safeToAutoFix: false only for destructive database migrations, secret/auth changes, or irreversible infra edits. In fixPrompt, specify the exact runtime behavior and edge cases the edit must preserve. Reply with one JSON object: {\"safeToAutoFix\": boolean, \"reason\": string, \"fixPrompt\": string}.",
   });
 
   const reviewerAgent = agent({

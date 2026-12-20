@@ -80,7 +80,15 @@ export function loadConfig(options = {}) {
     tirionTimeoutMs: parsePositiveNumber(env.TIRION_TIMEOUT_MS, 300_000),
     testCmd: splitCommandArgs(env.NIGHT_SHIFT_TEST_CMD || "npm test"),
     sonar: {
-      hostUrl: (env.SONAR_HOST_URL || "https://sonarcloud.io").replace(/\/+$/, ""),
+      hostUrl: (() => {
+      const url = env.SONAR_HOST_URL || "https://sonarcloud.io";
+      // Remove trailing slashes without regex backtracking
+      let result = url;
+      while (result.endsWith("/")) {
+        result = result.slice(0, -1);
+      }
+      return result;
+    })(),
       projectKey: env.SONAR_PROJECT_KEY?.trim() || "",
       organization: env.SONAR_ORGANIZATION?.trim() || "",
       token: env.SONAR_TOKEN?.trim() || "",

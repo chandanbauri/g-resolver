@@ -14,6 +14,28 @@ import { createNightShiftRuntime, parseTriageDecision } from "../src/workflow.js
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+function cleanTestEnv(overrides = {}) {
+  return {
+    ...process.env,
+    PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
+    NIGHT_SHIFT_NO_ENV_FILE: "true",
+    OMEGA_MODEL: "echo",
+    NIGHT_SHIFT_TEST_CMD: "node test.mjs",
+    SONAR_PROJECT_KEY: "",
+    SONAR_ORGANIZATION: "",
+    SONAR_TOKEN: "",
+    GITHUB_REPO: "",
+    GITHUB_TOKEN: "",
+    TIRION_BUILD_PROVIDER_PROFILE: "",
+    TIRION_BUILD_BASE_MODEL: "",
+    TIRION_REASONING_EFFORT: "",
+    OLLAMA_NUM_CTX: "",
+    NIGHT_SHIFT_OPEN_PR: "false",
+    NIGHT_SHIFT_PUSH_PR_FIXES: "false",
+    ...overrides,
+  };
+}
+
 async function execGit(repoDir, args) {
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["-C", repoDir, ...args], { stdio: ["ignore", "pipe", "pipe"] });
@@ -143,16 +165,13 @@ test("workflow commits fix on branch only when tests and SonarQube gate pass, an
   const stateBase = mkdtempSync(path.join(os.tmpdir(), "g-resolver-state-"));
   try {
     const fakeTirion = createFakeTirionScript(toolsDir, "fix");
-    const envOk = {
-      ...process.env,
-      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
-      OMEGA_MODEL: "echo",
+    const envOk = cleanTestEnv({
       TIRION_BIN: fakeTirion,
       SONAR_PROJECT_KEY: "org_repo",
       SONAR_TOKEN: "tok",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-    };
+    });
     const config = loadConfig({ projectDir: targetRepo, targetRepo, env: envOk });
     const logger = createShiftLogger(config.runsDir, { stdout: false });
     const memory = await openNightShiftMemory(config.memoryDbPath, config.workspaceId);
@@ -246,19 +265,15 @@ memory.close();
       "utf8"
     );
 
-    const sharedEnv = {
-      ...process.env,
-      NIGHT_SHIFT_NO_ENV_FILE: "true",
-      OMEGA_MODEL: "echo",
+    const sharedEnv = cleanTestEnv({
       TIRION_BIN: fakeTirion,
       TIRION_SIGNAL_FILE: signalFile,
-      NIGHT_SHIFT_TEST_CMD: "node test.mjs",
       NIGHT_SHIFT_FLAKY_RUNS: "0",
       NIGHT_SHIFT_DOCS_DRIFT: "false",
       NIGHT_SHIFT_DEPS_WATCH: "false",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-    };
+    });
 
     // Process 1: starts workflow, completes discover + triage, then hangs inside apply_fix -> SIGKILL!
     const proc1 = spawn(process.execPath, [runnerScript], {
@@ -336,19 +351,14 @@ test("cli shift, status, and report commands execute cleanly", async () => {
     new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [path.join(REPO_ROOT, "src", "cli.js"), ...args], {
         cwd: REPO_ROOT,
-        env: {
-          ...process.env,
-          NIGHT_SHIFT_NO_ENV_FILE: "true",
-          OMEGA_MODEL: "echo",
+        env: cleanTestEnv({
           TARGET_REPO: targetRepo,
-          SONAR_PROJECT_KEY: "",
-          GITHUB_REPO: "",
           NIGHT_SHIFT_FLAKY_RUNS: "0",
           NIGHT_SHIFT_DOCS_DRIFT: "false",
           NIGHT_SHIFT_DEPS_WATCH: "false",
           NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
           NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-        },
+        }),
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -419,16 +429,13 @@ test("flaky test hunter detects intermittent failure, requires multi-run pass st
     );
     chmodSync(tirionScript, 0o755);
 
-    const env = {
-      ...process.env,
-      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
-      OMEGA_MODEL: "echo",
+    const env = cleanTestEnv({
       TIRION_BIN: tirionScript,
       NIGHT_SHIFT_FLAKY_RUNS: "3",
       NIGHT_SHIFT_DOCS_DRIFT: "false",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-    };
+    });
 
     const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
     const logger = createShiftLogger(config.runsDir, { stdout: false });
@@ -485,16 +492,13 @@ test("docs drift fixer detects undocumented export in latest commit and commits 
     );
     chmodSync(tirionScript, 0o755);
 
-    const env = {
-      ...process.env,
-      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
-      OMEGA_MODEL: "echo",
+    const env = cleanTestEnv({
       TIRION_BIN: tirionScript,
       NIGHT_SHIFT_FLAKY_RUNS: "0",
       NIGHT_SHIFT_DOCS_DRIFT: "true",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-    };
+    });
 
     const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
     const logger = createShiftLogger(config.runsDir, { stdout: false });
@@ -566,18 +570,15 @@ test("dependency night watch detects vulnerable npm dependency, applies update v
     );
     chmodSync(tirionScript, 0o755);
 
-    const env = {
-      ...process.env,
+    const env = cleanTestEnv({
       PATH: `${toolsDir}:${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
-      OMEGA_MODEL: "echo",
       TIRION_BIN: tirionScript,
-      NIGHT_SHIFT_TEST_CMD: "node test.mjs",
       NIGHT_SHIFT_FLAKY_RUNS: "0",
       NIGHT_SHIFT_DOCS_DRIFT: "false",
       NIGHT_SHIFT_DEPS_WATCH: "true",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-    };
+    });
 
     const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
     const logger = createShiftLogger(config.runsDir, { stdout: false });
@@ -661,20 +662,16 @@ test("pull request babysitter spots failing PR check, fixes PR branch via Tirion
       return new Response("[]", { status: 200 });
     };
 
-    const env = {
-      ...process.env,
-      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
-      OMEGA_MODEL: "echo",
+    const env = cleanTestEnv({
       TIRION_BIN: tirionScript,
       GITHUB_REPO: "org/repo",
-      NIGHT_SHIFT_TEST_CMD: "node test.mjs",
       NIGHT_SHIFT_FLAKY_RUNS: "0",
       NIGHT_SHIFT_DOCS_DRIFT: "false",
       NIGHT_SHIFT_DEPS_WATCH: "false",
       NIGHT_SHIFT_PR_BABYSITTER: "true",
       NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
       NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
-    };
+    });
 
     const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
     const logger = createShiftLogger(config.runsDir, { stdout: false });

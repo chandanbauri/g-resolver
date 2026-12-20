@@ -740,3 +740,59 @@ test("buildTirionInvocation configures Ollama defaults and strips unsafe http OP
   assert.equal(env.OLLAMA_NUM_CTX, "32768");
   assert.equal(env.OPENAI_BASE_URL, undefined);
 });
+
+test("apply_fix retries once with test failure feedback when first edit breaks tests", async () => {
+  const targetRepo = await createTempTargetRepo();
+  const toolsDir = mkdtempSync(path.join(os.tmpdir(), "g-resolver-retry-tools-"));
+  const stateBase = mkdtempSync(path.join(os.tmpdir(), "g-resolver-retry-state-"));
+  const counterFile = path.join(stateBase, "tirion-calls.txt");
+  const seenPromptFile = path.join(stateBase, "retry-prompt.txt");
+  try {
+    const tirionScript = path.join(toolsDir, "tirion-retry.mjs");
+    writeFileSync(
+      tirionScript,
+      [
+        `#!${process.execPath}`,
+        "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        `appendFileSync(${JSON.stringify(counterFile)}, '1\\n');`,
+        `const n = readFileSync(${JSON.stringify(counterFile)}, 'utf8').trim().split('\\n').length;`,
+        "const prompt = process.argv.at(-1) || '';",
+        "if (n === 1) {",
+        "  writeFileSync(path.join(process.cwd(), 'src', 'app.js'), 'export function greet() { return \"broken\"; }\\n');",
+        "} else {",
+        `  writeFileSync(${JSON.stringify(seenPromptFile)}, prompt);`,
+        "  writeFileSync(path.join(process.cwd(), 'src', 'app.js'), 'export function greet(name) { return `hi ${name}`; }\\n// fixed retry\\n');",
+        "}",
+      ].join("\n"),
+      "utf8"
+    );
+    chmodSync(tirionScript, 0o755);
+
+    const env = cleanTestEnv({
+      TIRION_BIN: tirionScript,
+      NIGHT_SHIFT_FLAKY_RUNS: "0",
+      NIGHT_SHIFT_DOCS_DRIFT: "false",
+      NIGHT_SHIFT_DEPS_WATCH: "false",
+      NIGHT_SHIFT_STATE_DIR: path.join(stateBase, "state"),
+      NIGHT_SHIFT_RUNS_DIR: path.join(stateBase, "runs"),
+    });
+    const config = loadConfig({ projectDir: targetRepo, targetRepo, env });
+    const logger = createShiftLogger(config.runsDir, { stdout: false });
+    const memory = await openNightShiftMemory(config.memoryDbPath, config.workspaceId);
+    const runtime = await createNightShiftRuntime({ config, memory, logger });
+
+    const cycle = await runtime.runOrResumeCycle();
+    assert.equal(cycle.result.status, "succeeded");
+    assert.equal(cycle.outcome.status, "resolved");
+    assert.equal(cycle.outcome.gateStatus, "LOCAL_PASS");
+    assert.match(readFileSync(seenPromptFile, "utf8"), /Your previous edit broke tests/);
+
+    runtime.close();
+    memory.close();
+  } finally {
+    rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(toolsDir, { recursive: true, force: true });
+    rmSync(stateBase, { recursive: true, force: true });
+  }
+});

@@ -734,6 +734,12 @@ export async function cleanupFailedBranchChanges(targetRepo, baseBranch, env) {
   }
 }
 
+/** List uncommitted workspace paths modified on the active branch. */
+export async function listChangedFiles(targetRepo, env = process.env) {
+  const diffStatus = await git(targetRepo, ["status", "--porcelain", "--", ".", ...EXCLUDED_GIT_PATHS], env);
+  return parsePorcelainPaths(diffStatus.stdout).map((item) => item.file);
+}
+
 /** Verify tests and SonarQube quality gate before committing changes on the fix branch. */
 export async function verifyAndFinalizeFix(config, branchInfo, issue, fetchImpl = fetch) {
   if (config.shift.dryRun) {
@@ -743,8 +749,7 @@ export async function verifyAndFinalizeFix(config, branchInfo, issue, fetchImpl 
     return { passed: true, committed: false, gateStatus: "DRY_RUN", changedFiles: [], prUrl: "" };
   }
 
-  const diffStatus = await git(config.targetRepo, ["status", "--porcelain", "--", ".", ...EXCLUDED_GIT_PATHS], config.env);
-  const changedFiles = parsePorcelainPaths(diffStatus.stdout).map((item) => item.file);
+  const changedFiles = await listChangedFiles(config.targetRepo, config.env);
 
   if (changedFiles.length === 0) {
     await cleanupFailedBranchChanges(config.targetRepo, branchInfo.baseBranch, config.env);

@@ -17,7 +17,9 @@ import {
   cleanupFailedBranchChanges,
   discoverNextIssue,
   invokeTirion,
+  listChangedFiles,
   prepareFixBranch,
+  runTestSuite,
   verifyAndFinalizeFix,
 } from "./integrations.js";
 import { buildModelProvider } from "./providers.js";
@@ -228,7 +230,39 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
         issueId: issue.id,
         branch: branchInfo.branch,
       });
-      const tirionRes = await invokeTirion(config, decision.fixPrompt);
+      let tirionRes = await invokeTirion(config, decision.fixPrompt);
+      if (tirionRes.ok && !tirionRes.dryRun) {
+        const changedFiles = await listChangedFiles(config.targetRepo, config.env);
+        if (changedFiles.length === 0) {
+          logger.log("step.apply_fix", `Tirion left ${issue.id} unchanged; requesting concrete patch retry`, {
+            issueId: issue.id,
+          });
+          tirionRes = await invokeTirion(
+            config,
+            `${decision.fixPrompt}\nIMPORTANT: Your previous attempt exited without modifying any file. You MUST call apply_patch on ${issue.file || "the target file"} now with a working edit that preserves exact existing behavior.`
+          );
+        } else {
+          const testCheck = await runTestSuite(config, 1);
+          if (!testCheck.skipped && testCheck.failedRuns > 0) {
+            const firstFailure = testCheck.failures[0];
+            const currentSnippet = readTargetSnippet(config.targetRepo, issue?.file, issue?.line);
+            logger.log("step.apply_fix", `Tests failed after first edit for ${issue.id}; attempting repair retry`, {
+              issueId: issue.id,
+            });
+            tirionRes = await invokeTirion(
+              config,
+              [
+                `Your previous edit broke tests: ${firstFailure.snippet}`,
+                currentSnippet ? `Current file on disk:\n${currentSnippet}` : "",
+                decision.fixPrompt,
+                `Update ${issue.file || "the target file"} so tests pass while still fixing the issue.`,
+              ]
+                .filter(Boolean)
+                .join("\n")
+            );
+          }
+        }
+      }
       return {
         status: tirionRes.status,
         ok: tirionRes.ok,

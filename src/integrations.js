@@ -670,9 +670,13 @@ export function buildTirionInvocation(config, promptText) {
     "workspace",
     "--timeout",
     String(tirionSeconds),
-    "--prompt",
-    promptText,
+    "--extra-instructions",
+    "Night Shift handles test execution and git commits after you finish. Edit only the target file(s) with minimal changes and exit immediately without running npm test, linters, or git commit.",
   ];
+  if (config.env.TIRION_REASONING_EFFORT) {
+    args.push("--reasoning-effort", config.env.TIRION_REASONING_EFFORT);
+  }
+  args.push("--prompt", promptText);
   const env = { ...config.env };
 
   if (config.modelSpec.startsWith("ollama:")) {

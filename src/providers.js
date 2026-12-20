@@ -14,6 +14,7 @@ export function buildModelProvider(modelSpec, env = process.env) {
       model,
       baseUrl: env.OLLAMA_HOST?.trim() || "http://localhost:11434",
       numCtx,
+      think: env.OLLAMA_THINK === "true",
     });
   }
   return createProviderFromModel(normalized, { env });

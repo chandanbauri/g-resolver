@@ -109,6 +109,18 @@ test("splitCommandArgs parses command and quoted arguments without a shell", () 
   assert.throws(() => splitCommandArgs('node "unterminated'), /Unterminated quote/);
 });
 
+test("loadConfig trims trailing slashes from SONAR_HOST_URL without breaking scheme", () => {
+  assert.equal(loadConfig({ projectDir: REPO_ROOT, env: {} }).sonar.hostUrl, "https://sonarcloud.io");
+  assert.equal(
+    loadConfig({ projectDir: REPO_ROOT, env: { SONAR_HOST_URL: "https://sonarcloud.io///" } }).sonar.hostUrl,
+    "https://sonarcloud.io"
+  );
+  assert.equal(
+    loadConfig({ projectDir: REPO_ROOT, env: { SONAR_HOST_URL: "http://localhost:9000/" } }).sonar.hostUrl,
+    "http://localhost:9000"
+  );
+});
+
 test("parseTriageDecision handles structured JSON and freeform fallback", () => {
   const issue = { id: "sonar-1", source: "sonar", title: "Remove unused var", file: "src/a.js", line: 4, details: "x" };
   const parsed = parseTriageDecision('Here is my plan:\n{"safeToAutoFix":false,"reason":"Needs migration","fixPrompt":"skip"}', issue);

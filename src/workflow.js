@@ -127,7 +127,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
     model: provider.id,
     tools: [],
     instructions:
-      "You are the Night Shift Gatekeeper Reviewer. Write a concise 2-sentence morning handover note summarizing what passed or failed in this cycle and whether a branch is ready for human merge approval.",
+      "You are the Night Shift Gatekeeper Reviewer. Write a concise 2-sentence morning handover note based strictly on the provided Apply, Gate, Passed, and Reason fields. If Passed is true, clearly state that verification passed and the branch is ready for human merge approval; only report a failure when Passed is false or Apply did not succeed, and never invent missing details.",
   });
 
   const discoverTool = tool({
@@ -332,7 +332,7 @@ export async function createNightShiftRuntime({ config, memory, logger, fetchImp
       }),
       agentStep("reviewer", reviewerAgent, {
         input:
-          "Summarize Night Shift result for {{nodes.discover.content.issue.id}} ({{nodes.discover.content.issue.title}}). Apply={{nodes.apply_fix.content.status}}, Gate={{nodes.verify_gate.content.gateStatus}}, Passed={{nodes.verify_gate.content.passed}}, Reason={{nodes.verify_gate.content.reason}}.",
+          "Summarize Night Shift result for {{nodes.discover.content.issue.id}} ({{nodes.discover.content.issue.title}}). Facts only: Apply={{nodes.apply_fix.content.status}}, Gate={{nodes.verify_gate.content.gateStatus}}, Passed={{nodes.verify_gate.content.passed}}, Reason={{nodes.verify_gate.content.reason}}.",
       }),
       toolStep("record", recordOutcomeTool, {
         arguments: {
